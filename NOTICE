@@ -19,3 +19,13 @@ Additional term under section 7(b) of the GNU Affero General Public License:
       Based on Waddle by hackyguru - https://github.com/hackyguru/waddle
 
 Third-party components keep their own licenses.
+
+Controller mappings (src-tauri/src/midi.rs): the MIDI message maps of the
+built-in presets come from Mixxx controller mappings (https://mixxx.org,
+GPL-2.0-or-later):
+
+  - Pioneer DDJ-FLX4 / DDJ-400 and Pioneer DDJ-200: the mappings shipped in
+    Mixxx (https://github.com/mixxxdj/mixxx, res/controllers).
+  - Denon DJ Prime Go: an unmerged community mapping by ultra-vi-olet in
+    https://github.com/mixxxdj/mixxx/pull/12047 (Denon-Prime-GO.midi.xml and
+    Denon-Prime-GO.scripts.js), not reviewed by the Mixxx project.

@@ -2386,12 +2386,13 @@ impl Core {
             .find(|w| w.to_lowercase().contains("ddj"))
             .unwrap_or(midi_port)
             .to_lowercase();
+        let prime_go = crate::midi::preset_for_port(midi_port) == crate::midi::PRESET_PRIME_GO;
         let devices = crate::engine::list_devices();
         let Some(dev) = devices
             .iter()
             .filter(|d| d.max_channels >= 2)
-            .find(|d| d.name.to_lowercase().contains(&key))
-            .or_else(|| devices.iter().find(|d| d.name.to_lowercase().contains("ddj")))
+            .find(|d| if prime_go { crate::midi::is_prime_go_device(&d.name) } else { d.name.to_lowercase().contains(&key) })
+            .or_else(|| if prime_go { None } else { devices.iter().find(|d| d.name.to_lowercase().contains("ddj")) })
         else {
             self.log("system", format!("{midi_port}: no matching sound card found — audio stays on the current output"));
             return;

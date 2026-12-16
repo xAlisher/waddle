@@ -1,6 +1,6 @@
-//! MIDI controllers: auto-detect + connect, built-in Pioneer DDJ-FLX4 / DDJ-400 and
-//! DDJ-200 presets (message maps from Mixxx's open-source mappings), MIDI Learn for
-//! anything else, LED feedback and the FLX4 keepalive.
+//! MIDI controllers: auto-detect + connect, built-in Pioneer DDJ-FLX4 / DDJ-400,
+//! DDJ-200 and Denon DJ Prime Go presets (message maps from Mixxx's open-source
+//! mappings), MIDI Learn for anything else, LED feedback and the FLX4 keepalive.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -52,6 +52,12 @@ pub enum Action {
     Shift,
     /// A headphone MASTER button (DDJ-200): toggles the headphones between cue and master.
     HeadphoneMaster,
+    /// Tempo fader that reports the other way round to the Pioneer ones: a higher value is
+    /// faster (Denon Prime Go, as Mixxx's mapping reads it).
+    TempoRev,
+    /// Jog wheel that reports its absolute position as a 14-bit value (Denon Prime Go):
+    /// turned into relative ticks, scratch while the top is touched, nudge otherwise.
+    JogWheelAbs,
 }
 
 /// BEAT LOOP pads: loop sizes in beats.
@@ -202,9 +208,46 @@ pub fn preset_ddj200() -> Vec<Binding> {
     v
 }
 
+/// Denon DJ Prime Go in Computer Mode (USB). From the community Mixxx mapping in the
+/// unmerged pull request https://github.com/mixxxdj/mixxx/pull/12047 by ultra-vi-olet
+/// (res/controllers/Denon-Prime-GO.midi.xml + Denon-Prime-GO.scripts.js), not reviewed by
+/// Mixxx. Deck controls are on MIDI channels 3 / 4, the mixer on 1 / 2, the browser on 16.
+/// Its pads send the same notes in every pad mode, so here they are always hot cues
+/// (SHIFT + pad clears, handled in `dispatch`).
+pub fn preset_prime_go() -> Vec<Binding> {
+    let mut v = Vec::new();
+    for d in 0..2usize {
+        let (n, c) = (0x92 + d as u8, 0xB2 + d as u8); // deck
+        let (mn, mc) = (0x90 + d as u8, 0xB0 + d as u8); // mixer
+        v.push(b(n, 0x0A, Action::Play, d));
+        v.push(b(n, 0x09, Action::Cue, d));
+        v.push(b(n, 0x08, Action::Sync, d));
+        v.push(b(n, 0x21, Action::JogTouch, d));
+        v.push(b14(c, 0x37, 0x4D, Action::JogWheelAbs, d));
+        v.push(b14(c, 0x1F, 0x4B, Action::TempoRev, d));
+        for i in 0..8u8 {
+            v.push(Binding { status: n, data1: 0x0F + i, action: Action::HotCue, deck: d, lsb: None, index: i });
+        }
+        v.push(b(mn, 0x0D, Action::Pfl, d));
+        v.push(b(mc, 0x0E, Action::Volume, d));
+        v.push(b(mc, 0x04, Action::EqHigh, d));
+        v.push(b(mc, 0x06, Action::EqMid, d));
+        v.push(b(mc, 0x08, Action::EqLow, d));
+        v.push(b(mc, 0x0B, Action::Filter, d)); // SWEEP FX knob
+        v.push(b(0x9F, 0x01 + d as u8, Action::Load, d));
+    }
+    v.push(b(0x9F, 0x08, Action::Shift, 0));
+    v.push(b(0xBF, 0x0E, Action::Crossfader, 0));
+    v.push(b(0xBF, 0x0C, Action::HeadphoneMix, 0)); // CUE MIX knob
+    v.push(b(0xBF, 0x05, Action::BrowseTurn, 0));
+    v.push(b(0x9F, 0x06, Action::BrowsePress, 0));
+    v
+}
+
 /// Built-in presets: the value stored in settings ("auto" picks one from the port name).
 pub const PRESET_FLX4: &str = "ddj-flx4";
 pub const PRESET_DDJ200: &str = "ddj-200";
+pub const PRESET_PRIME_GO: &str = "prime-go";
 pub const PRESET_NONE: &str = "none";
 
 /// Does the normalised port name (lowercase, no spaces / dashes / underscores) name `model`,
@@ -213,18 +256,20 @@ fn names_model(norm: &str, model: &str) -> bool {
     norm.match_indices(model).any(|(i, _)| !norm[i + model.len()..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
-fn normalise(port: &str) -> String {
+pub fn normalise(port: &str) -> String {
     port.to_lowercase().chars().filter(|c| !matches!(c, ' ' | '-' | '_')).collect()
 }
 
 /// The preset a port name calls for: FLX4 / DDJ-400 → "ddj-flx4", DDJ-200 → "ddj-200",
-/// anything else → "none" (learned mappings only).
+/// Prime Go (also "Prime Go+") → "prime-go", anything else → "none" (learned mappings only).
 pub fn preset_for_port(port: &str) -> &'static str {
     let n = normalise(port);
     if n.contains("flx4") || names_model(&n, "ddj400") {
         PRESET_FLX4
     } else if names_model(&n, "ddj200") {
         PRESET_DDJ200
+    } else if n.contains("primego") {
+        PRESET_PRIME_GO
     } else {
         PRESET_NONE
     }
@@ -236,6 +281,7 @@ pub fn effective_preset(setting: &str, port: Option<&str>) -> &'static str {
     match setting {
         PRESET_FLX4 => PRESET_FLX4,
         PRESET_DDJ200 => PRESET_DDJ200,
+        PRESET_PRIME_GO => PRESET_PRIME_GO,
         PRESET_NONE => PRESET_NONE,
         _ => port.map(preset_for_port).unwrap_or(PRESET_NONE),
     }
@@ -245,6 +291,7 @@ pub fn preset_bindings(preset: &str) -> Vec<Binding> {
     match preset {
         PRESET_FLX4 => preset_flx4(),
         PRESET_DDJ200 => preset_ddj200(),
+        PRESET_PRIME_GO => preset_prime_go(),
         _ => vec![],
     }
 }
@@ -258,6 +305,11 @@ pub fn needs_keepalive(preset: &str) -> bool {
 /// has none, so its audio stays on the current output.
 pub fn has_sound_card(port: &str, preset_setting: &str) -> bool {
     preset_for_port(port) != PRESET_DDJ200 && effective_preset(preset_setting, Some(port)) != PRESET_DDJ200
+}
+
+/// Is this audio device the Prime Go's own sound card? (Name not yet confirmed on hardware.)
+pub fn is_prime_go_device(name: &str) -> bool {
+    normalise(name).contains("primego")
 }
 
 const FLX4_KEEPALIVE: [u8; 12] = [0xF0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x05, 0x00, 0x50, 0x02, 0xF7];
@@ -300,6 +352,8 @@ struct Conn {
     _input: MidiInputConnection<()>,
     output: Option<MidiOutputConnection>,
     port: String,
+    /// Prime Go pad colours sent by SysEx: (channel, note) → RGB.
+    rgb: HashMap<(u8, u8), [u8; 3]>,
     /// Effective preset (see `effective_preset`): picks the keepalive and the LED layout.
     preset: &'static str,
     leds: HashMap<(u8, u8), u8>,
@@ -336,12 +390,12 @@ fn connect(port_name: &str, preset: &'static str, raw_tx: Sender<Vec<u8>>) -> Re
             .clone();
         mo.connect(&p, "waddle-out").ok()
     });
-    Ok(Conn { _input: input, output, port: port_name.to_string(), preset, leds: HashMap::new() })
+    Ok(Conn { _input: input, output, port: port_name.to_string(), rgb: HashMap::new(), preset, leds: HashMap::new() })
 }
 
 fn looks_supported(name: &str) -> bool {
     let n = name.to_lowercase();
-    n.contains("ddj") || n.contains("pioneer")
+    n.contains("ddj") || n.contains("pioneer") || n.contains("prime")
 }
 
 pub fn start(core: Arc<Core>) -> ControllerHandle {
@@ -358,6 +412,8 @@ struct State {
     shift: [bool; 2],
     /// Jog ticks not yet turned into a browse step (SHIFT + jog ring).
     browse_acc: i32,
+    /// Last absolute jog position (Prime Go), to turn positions into ticks.
+    jog_abs: [Option<u16>; 2],
     learn: Option<LearnTarget>,
 }
 
@@ -373,12 +429,29 @@ fn browse_steps(acc: &mut i32, ticks: i32) -> i32 {
     steps
 }
 
+/// The Prime Go jog wheel reports an absolute 14-bit position. Returns the signed distance
+/// from the last position, the short way round (None for the first reading, as in the
+/// Mixxx mapping).
+fn abs_jog_delta(prev: &mut Option<u16>, pos: u16) -> Option<i32> {
+    const WRAP: i32 = 1 << 14;
+    let last = prev.replace(pos)?;
+    let mut d = (pos as i32 - last as i32).rem_euclid(WRAP);
+    if d * 2 > WRAP {
+        d -= WRAP;
+    }
+    Some(d)
+}
+
+/// Prime Go jog ticks → DDJ-sized ticks: Mixxx counts 1000 per turn on the Prime Go and 128
+/// on the DDJ-200. Needs the hand test; the jog sensitivity setting scales on top.
+const PRIME_GO_JOG_SCALE: f64 = 128.0 / 1000.0;
+
 fn run(core: Arc<Core>, rx: Receiver<CtlCmd>) {
     let (raw_tx, raw_rx) = bounded::<Vec<u8>>(4096);
     let mut conn: Option<Conn> = None;
     let mut last_scan = Instant::now() - Duration::from_secs(60);
     let mut last_keepalive = Instant::now();
-    let mut st = State { msb: HashMap::new(), jog_touch: [false; 2], shift: [false; 2], browse_acc: 0, learn: None };
+    let mut st = State { msb: HashMap::new(), jog_touch: [false; 2], shift: [false; 2], browse_acc: 0, jog_abs: [None; 2], learn: None };
 
     loop {
         // commands from the UI
@@ -431,6 +504,7 @@ fn run(core: Arc<Core>, rx: Receiver<CtlCmd>) {
                         Ok(mut c) => {
                             core.log("system", format!("Controller connected: {name} (preset: {preset}){}", if c.output.is_none() { " (no LED output)" } else { "" }));
                             st.shift = [false; 2];
+                            st.jog_abs = [None; 2];
                             if needs_keepalive(c.preset) {
                                 if let Some(o) = c.output.as_mut() {
                                     let _ = o.send(&FLX4_KEEPALIVE);
@@ -536,6 +610,11 @@ fn handle_msg(core: &Arc<Core>, st: &mut State, msg: &[u8], port: Option<&str>) 
     };
     let preset_bindings = preset_bindings(effective_preset(&preset, port));
     let Some((bnd, is_lsb)) = find_binding(learned.iter().chain(preset_bindings.iter()), status, data1) else { return };
+    // an absolute jog position is only whole once its LSB arrives
+    if bnd.action == Action::JogWheelAbs && !is_lsb {
+        st.msb.insert((status, data1), value);
+        return;
+    }
     let v14 = if is_lsb {
         let msb = *st.msb.get(&(status, bnd.data1)).unwrap_or(&0) as u16;
         (msb << 7) | value as u16
@@ -582,6 +661,11 @@ fn dispatch(core: &Arc<Core>, st: &mut State, bnd: &Binding, value: u8, v14: u16
         }
         return;
     }
+    // Prime Go: its pads send the same notes with SHIFT held, so SHIFT + pad clears here
+    if bnd.action == Action::HotCue && st.shift.iter().any(|s| *s) {
+        let clear = Binding { action: Action::HotCueClear, ..bnd.clone() };
+        return dispatch(core, st, &clear, value, v14);
+    }
     match bnd.action {
         Action::BrowseTurn | Action::BrowsePress | Action::HeadphoneMix | Action::HeadphoneMaster | Action::Pfl => {}
         Action::Crossfader => core.human(None, "crossfader"),
@@ -605,6 +689,15 @@ fn dispatch(core: &Arc<Core>, st: &mut State, bnd: &Binding, value: u8, v14: u16
                 core.engine.send(Cmd::Bend { deck: d, amount: rel_center * 0.004 * sens });
             }
         }
+        Action::JogWheelAbs => {
+            let Some(ticks) = abs_jog_delta(&mut st.jog_abs[d], v14) else { return };
+            let ticks = ticks as f64 * PRIME_GO_JOG_SCALE;
+            if st.jog_touch[d] {
+                core.engine.send(Cmd::SeekBy { deck: d, sec: ticks * 0.0075 * sens });
+            } else {
+                core.engine.send(Cmd::Bend { deck: d, amount: ticks * 0.004 * sens });
+            }
+        }
         Action::JogBend => core.engine.send(Cmd::Bend { deck: d, amount: rel_center * 0.004 * sens }),
         Action::JogSearch => core.engine.send(Cmd::SeekBy { deck: d, sec: rel_center * 0.15 * sens }),
         Action::Tempo => {
@@ -612,6 +705,10 @@ fn dispatch(core: &Arc<Core>, st: &mut State, bnd: &Binding, value: u8, v14: u16
             // FLX4 slider is inverted (Mixxx: rate = 1 - v/0x2000); small centre detent
             let r = -(centered(v14, 120) as f64);
             core.set_manual_rate(d, 1.0 + r * range);
+        }
+        Action::TempoRev => {
+            let range = core.settings.lock().mixing.tempo_slider_pct / 100.0;
+            core.set_manual_rate(d, 1.0 + centered(v14, 120) as f64 * range);
         }
         Action::Volume => param(Param::Volume, v14 as f32 / 16383.0),
         Action::EqHigh => param(Param::EqHigh, 1.0 + centered(v14, 200)),
@@ -674,7 +771,47 @@ fn update_leds(core: &Arc<Core>, c: &mut Conn) {
     match c.preset {
         PRESET_FLX4 => update_leds_flx4(core, c),
         PRESET_DDJ200 => update_leds_ddj200(core, c),
+        PRESET_PRIME_GO => update_leds_prime_go(core, c),
         _ => {}
+    }
+}
+
+/// Prime Go pad colour by SysEx (format from the Mixxx mapping):
+/// F0 00 02 0B 7F 0C 03 00 05 <channel> <note> <r> <g> <b> F7, channel 2 = left deck, 3 = right.
+fn set_rgb(c: &mut Conn, channel: u8, note: u8, rgb: [u8; 3]) {
+    if c.rgb.get(&(channel, note)) == Some(&rgb) {
+        return;
+    }
+    if let Some(o) = c.output.as_mut() {
+        let msg = [0xF0, 0x00, 0x02, 0x0B, 0x7F, 0x0C, 0x03, 0x00, 0x05, channel, note, rgb[0], rgb[1], rgb[2], 0xF7];
+        if o.send(&msg).is_ok() {
+            c.rgb.insert((channel, note), rgb);
+        }
+    }
+}
+
+const PRIME_GO_PAD_OFF: [u8; 3] = [0x07, 0x07, 0x07]; // dim, as in the Mixxx mapping
+const PRIME_GO_PAD_CUE: [u8; 3] = [0x00, 0x10, 0x7F];
+
+/// Prime Go LEDs: PLAY, CUE, SYNC, headphone CUE (dim = 0x01 when off, as Mixxx does) and the
+/// 8 hot cue pads (RGB by SysEx).
+fn update_leds_prime_go(core: &Arc<Core>, c: &mut Conn) {
+    let st = core.engine.status();
+    let lit = |b: bool| if b { 0x7F } else { 0x01 };
+    for d in 0..2usize {
+        let ds = &st.decks[d];
+        let n = 0x92 + d as u8;
+        let loaded = ds.track_id.is_some();
+        let other = &st.decks[1 - d];
+        let synced = ds.playing && other.playing && (ds.bpm - other.bpm).abs() < 0.05;
+        set_led(c, n, 0x0A, lit(ds.playing));
+        set_led(c, n, 0x09, lit(loaded && !ds.playing));
+        set_led(c, n, 0x08, lit(synced));
+        set_led(c, 0x90 + d as u8, 0x0D, lit(ds.cue));
+        let hot = core.hot_cues_set(d);
+        for i in 0..8u8 {
+            set_rgb(c, 0x02 + d as u8, 0x0F + i, if hot[i as usize] { PRIME_GO_PAD_CUE } else { PRIME_GO_PAD_OFF });
+        }
     }
 }
 
@@ -753,7 +890,11 @@ fn clear_leds(c: &mut Conn) {
             let _ = o.send(&[0xB0, 0x02, 0]);
             let _ = o.send(&[0xB1, 0x02, 0]);
         }
+        if c.preset == PRESET_PRIME_GO {
+            let _ = o.send(&[0x90, 0x75, 0x01]); // Mixxx's "dim all LEDs" on shutdown
+        }
     }
+    c.rgb.clear();
 }
 
 fn leds_off(mut c: Conn) {
@@ -892,14 +1033,75 @@ mod tests {
     }
 
     #[test]
-    fn no_duplicate_ddj200_messages() {
-        let v = preset_ddj200();
-        let mut seen = std::collections::HashSet::new();
-        for b in &v {
-            assert!(seen.insert((b.status, b.data1)), "duplicate {:02X} {:02X}", b.status, b.data1);
-            if let Some(l) = b.lsb {
-                assert!(seen.insert((b.status, l)), "duplicate lsb {:02X} {:02X}", b.status, l);
+    fn no_duplicate_messages_in_presets() {
+        for v in [preset_ddj200(), preset_prime_go(), preset_flx4()] {
+            let mut seen = std::collections::HashSet::new();
+            for b in &v {
+                assert!(seen.insert((b.status, b.data1)), "duplicate {:02X} {:02X}", b.status, b.data1);
+                if let Some(l) = b.lsb {
+                    assert!(seen.insert((b.status, l)), "duplicate lsb {:02X} {:02X}", b.status, l);
+                }
             }
         }
+    }
+
+    #[test]
+    fn prime_go_port_names() {
+        assert_eq!(preset_for_port("PRIME GO"), PRESET_PRIME_GO);
+        assert_eq!(preset_for_port("Denon DJ PRIME GO MIDI"), PRESET_PRIME_GO);
+        assert_eq!(preset_for_port("PRIME GO+"), PRESET_PRIME_GO);
+        assert_eq!(preset_for_port("PRIME GO:PRIME GO MIDI 1 28:0"), PRESET_PRIME_GO);
+        // other Prime units connect, but with learned mappings only
+        assert_eq!(preset_for_port("PRIME 4"), PRESET_NONE);
+        assert!(looks_supported("PRIME GO"));
+        assert!(looks_supported("PRIME 4"));
+        assert_eq!(effective_preset("auto", Some("PRIME GO")), PRESET_PRIME_GO);
+        assert_eq!(effective_preset(PRESET_PRIME_GO, Some("USB MIDI Device")), PRESET_PRIME_GO);
+    }
+
+    #[test]
+    fn prime_go_has_a_sound_card_and_no_keepalive() {
+        assert!(has_sound_card("PRIME GO", "auto"));
+        assert!(!needs_keepalive(PRESET_PRIME_GO));
+        assert!(is_prime_go_device("PRIME GO"));
+        assert!(is_prime_go_device("Denon DJ Prime Go"));
+        assert!(!is_prime_go_device("DDJ-FLX4"));
+        assert!(!is_prime_go_device("MacBook Pro Speakers"));
+    }
+
+    #[test]
+    fn prime_go_lookups() {
+        // deck controls on channels 3 / 4, mixer on 1 / 2, browser on 16
+        let (b, _) = lookup(PRESET_PRIME_GO, 0x92, 0x0A).unwrap();
+        assert_eq!((b.action, b.deck), (Action::Play, 0));
+        let (b, _) = lookup(PRESET_PRIME_GO, 0x93, 0x09).unwrap();
+        assert_eq!((b.action, b.deck), (Action::Cue, 1));
+        let (b, _) = lookup(PRESET_PRIME_GO, 0x93, 0x12).unwrap();
+        assert_eq!((b.action, b.deck, b.index), (Action::HotCue, 1, 3));
+        let (b, _) = lookup(PRESET_PRIME_GO, 0x91, 0x0D).unwrap();
+        assert_eq!((b.action, b.deck), (Action::Pfl, 1));
+        let (b, _) = lookup(PRESET_PRIME_GO, 0x9F, 0x02).unwrap();
+        assert_eq!((b.action, b.deck), (Action::Load, 1));
+        assert_eq!(lookup(PRESET_PRIME_GO, 0x9F, 0x08).unwrap().0.action, Action::Shift);
+        assert_eq!(lookup(PRESET_PRIME_GO, 0xBF, 0x05).unwrap().0.action, Action::BrowseTurn);
+        assert_eq!(lookup(PRESET_PRIME_GO, 0xBF, 0x0E).unwrap().0.action, Action::Crossfader);
+        // 14-bit tempo with a non-standard LSB number (0x4B)
+        let (b, lsb) = lookup(PRESET_PRIME_GO, 0xB3, 0x4B).unwrap();
+        assert_eq!((b.action, b.deck, lsb, b.data1), (Action::TempoRev, 1, true, 0x1F));
+        // absolute jog: MSB 0x37, LSB 0x4D
+        let (b, lsb) = lookup(PRESET_PRIME_GO, 0xB2, 0x4D).unwrap();
+        assert_eq!((b.action, b.deck, lsb), (Action::JogWheelAbs, 0, true));
+    }
+
+    #[test]
+    fn absolute_jog_turns_into_ticks() {
+        let mut prev = None;
+        assert_eq!(abs_jog_delta(&mut prev, 1000), None); // first reading is swallowed
+        assert_eq!(abs_jog_delta(&mut prev, 1010), Some(10));
+        assert_eq!(abs_jog_delta(&mut prev, 1004), Some(-6));
+        // wrapping past 16383 → 0 is a short forward turn, not a jump back
+        let mut prev = Some(16380);
+        assert_eq!(abs_jog_delta(&mut prev, 3), Some(7));
+        assert_eq!(abs_jog_delta(&mut prev, 16382), Some(-5));
     }
 }

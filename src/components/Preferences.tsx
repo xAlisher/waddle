@@ -77,6 +77,7 @@ function LibraryStats() {
 const PRESET_NAMES: Record<string, string> = {
   "ddj-flx4": "Pioneer DDJ-FLX4 / DDJ-400",
   "ddj-200": "Pioneer DDJ-200",
+  "prime-go": "Denon DJ Prime Go (Computer Mode)",
   none: "None (MIDI Learn only)",
 };
 
@@ -152,7 +153,7 @@ export function Preferences() {
   const channels = dev?.max_channels ?? engine?.channels ?? 2;
   const pairs: [number, number][] = [];
   for (let c = 0; c + 1 < channels; c += 2) pairs.push([c, c + 1]);
-  const ddj = devices.find((d) => /ddj|pioneer/i.test(d.name) && d.max_channels >= 4);
+  const ddj = devices.find((d) => /ddj|pioneer|prime ?go/i.test(d.name) && d.max_channels >= 4);
 
   const apply = async (close: boolean) => {
     setBusy(true);
@@ -317,6 +318,7 @@ export function Preferences() {
                   <option value="auto">Auto (from the device name)</option>
                   <option value="ddj-flx4">{PRESET_NAMES["ddj-flx4"]}</option>
                   <option value="ddj-200">{PRESET_NAMES["ddj-200"]}</option>
+                  <option value="prime-go">{PRESET_NAMES["prime-go"]}</option>
                   <option value="none">{PRESET_NAMES.none}</option>
                 </select>
               </Row>

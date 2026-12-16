@@ -42,7 +42,7 @@ pub struct ControllerSettings {
     pub enabled: bool,
     /// MIDI input port name; None = auto-detect a supported controller.
     pub port: Option<String>,
-    /// "auto" (pick from the port name), "ddj-flx4" (also DDJ-400), "ddj-200" or "none"
+    /// "auto" (pick from the port name), "ddj-flx4" (also DDJ-400), "ddj-200", "prime-go" or "none"
     /// (learned mappings only).
     pub preset: String,
     /// Settings files written before "auto" existed have no value here (0): their "ddj-flx4"
