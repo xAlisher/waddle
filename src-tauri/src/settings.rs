@@ -42,17 +42,33 @@ pub struct ControllerSettings {
     pub enabled: bool,
     /// MIDI input port name; None = auto-detect a supported controller.
     pub port: Option<String>,
-    /// "ddj-flx4" (also DDJ-400) or "none" (learned mappings only).
+    /// "auto" (pick from the port name), "ddj-flx4" (also DDJ-400), "ddj-200" or "none"
+    /// (learned mappings only).
     pub preset: String,
+    /// Settings files written before "auto" existed have no value here (0): their "ddj-flx4"
+    /// was the old default, not a choice, and is migrated to "auto" on load.
+    #[serde(default)]
+    pub preset_rev: u8,
     pub learned: Vec<Binding>,
     pub jog_sensitivity: f64,
     /// Route audio to the controller's sound card when it connects (like rekordbox).
     pub auto_audio: bool,
 }
 
+impl ControllerSettings {
+    fn migrate(&mut self) {
+        if self.preset_rev < 1 {
+            if self.preset == "ddj-flx4" {
+                self.preset = "auto".into();
+            }
+            self.preset_rev = 1;
+        }
+    }
+}
+
 impl Default for ControllerSettings {
     fn default() -> Self {
-        ControllerSettings { enabled: true, port: None, preset: "ddj-flx4".into(), learned: vec![], jog_sensitivity: 1.0, auto_audio: true }
+        ControllerSettings { enabled: true, port: None, preset: "auto".into(), preset_rev: 1, learned: vec![], jog_sensitivity: 1.0, auto_audio: true }
     }
 }
 
@@ -103,7 +119,9 @@ pub fn path(data_dir: &Path) -> PathBuf {
 
 impl Settings {
     pub fn load(data_dir: &Path) -> Settings {
-        std::fs::read_to_string(path(data_dir)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        let mut s: Settings = std::fs::read_to_string(path(data_dir)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        s.controller.migrate();
+        s
     }
 
     pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
@@ -117,5 +135,43 @@ impl Settings {
     pub fn apply_globals(&self) {
         crate::automix::set_sync_range(self.mixing.sync_range_pct);
         crate::analysis::set_bpm_range(self.library.bpm_min, self.library.bpm_max);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load_json(json: &str) -> Settings {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("waddle-settings-test-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(path(&dir), json).unwrap();
+        let s = Settings::load(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        s
+    }
+
+    #[test]
+    fn fresh_settings_auto_detect_the_preset() {
+        let s = Settings::default();
+        assert_eq!((s.controller.preset.as_str(), s.controller.preset_rev), ("auto", 1));
+    }
+
+    #[test]
+    fn old_default_flx4_becomes_auto() {
+        let s = load_json(r#"{"controller": {"preset": "ddj-flx4", "learned": []}}"#);
+        assert_eq!((s.controller.preset.as_str(), s.controller.preset_rev), ("auto", 1));
+        let s = load_json(r#"{"controller": {"preset": "none"}}"#);
+        assert_eq!(s.controller.preset, "none");
+    }
+
+    #[test]
+    fn manual_choice_survives_a_reload() {
+        let s = load_json(r#"{"controller": {"preset": "ddj-flx4", "preset_rev": 1}}"#);
+        assert_eq!(s.controller.preset, "ddj-flx4");
+        let s = load_json(r#"{"controller": {"preset": "ddj-200", "preset_rev": 1}}"#);
+        assert_eq!(s.controller.preset, "ddj-200");
     }
 }

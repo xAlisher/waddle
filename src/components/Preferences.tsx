@@ -74,6 +74,12 @@ function LibraryStats() {
   );
 }
 
+const PRESET_NAMES: Record<string, string> = {
+  "ddj-flx4": "Pioneer DDJ-FLX4 / DDJ-400",
+  "ddj-200": "Pioneer DDJ-200",
+  none: "None (MIDI Learn only)",
+};
+
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="pref-row">
@@ -306,10 +312,12 @@ export function Preferences() {
               <Row label="Use controller's sound card" hint="Master 1–2, headphones 3–4">
                 <Toggle on={draft.controller.auto_audio} onChange={(v) => set((d) => void (d.controller.auto_audio = v))} />
               </Row>
-              <Row label="Mapping preset">
+              <Row label="Mapping preset" hint={draft.controller.preset === "auto" && ctl?.connected ? `In use: ${PRESET_NAMES[ctl.preset] ?? ctl.preset}` : undefined}>
                 <select value={draft.controller.preset} onChange={(e) => set((d) => void (d.controller.preset = e.target.value))}>
-                  <option value="ddj-flx4">Pioneer DDJ-FLX4 / DDJ-400</option>
-                  <option value="none">None (MIDI Learn only)</option>
+                  <option value="auto">Auto (from the device name)</option>
+                  <option value="ddj-flx4">{PRESET_NAMES["ddj-flx4"]}</option>
+                  <option value="ddj-200">{PRESET_NAMES["ddj-200"]}</option>
+                  <option value="none">{PRESET_NAMES.none}</option>
                 </select>
               </Row>
               <Row label="Jog sensitivity">

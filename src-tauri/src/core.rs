@@ -2366,7 +2366,16 @@ impl Core {
 
     /// Controller connected: route master → 1/2 and headphones → 3/4 on its sound card.
     pub fn controller_connected(&self, midi_port: &str) {
-        if !self.settings.lock().controller.auto_audio {
+        let (auto_audio, preset) = {
+            let s = self.settings.lock();
+            (s.controller.auto_audio, s.controller.preset.clone())
+        };
+        if !auto_audio {
+            return;
+        }
+        // the DDJ-200 has no sound card: don't go looking for one (or grab another DDJ's)
+        if !crate::midi::has_sound_card(midi_port, &preset) {
+            self.log("system", format!("{midi_port} has no sound card: audio stays on the current output"));
             return;
         }
         if self.auto_audio_declined.lock().as_deref() == Some(midi_port) {
